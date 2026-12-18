@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Site Tools | WordPress redirects, DNS and WooCommerce CSV checks</title>
+<meta name="description" content="Plan WordPress redirects, compare DNS records before a host move and check WooCommerce product CSV files. Free browser tools by Joe Stebbins.">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f1;color:#142e35;font:16px/1.55 system-ui,sans-serif}
+main{max-width:1060px;margin:auto;padding:24px clamp(16px,4vw,44px)}
+header,footer,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding-bottom:20px;border-bottom:1px solid #ccd6cf}
+a{color:#08635c;text-underline-offset:4px}header a:first-child{font-size:19px;text-decoration:none;color:inherit;font-weight:750}
+b.logo{background:#143a40;color:#c7f28d;padding:6px 9px;border-radius:8px;margin-right:9px;font:700 16px monospace}
+h1,h2,p{margin:0}h1{font-size:clamp(38px,6vw,64px);letter-spacing:-.055em;line-height:1.08;margin:34px 0 10px}
+h2{font-size:clamp(24px,4vw,32px);letter-spacing:-.035em;line-height:1.2}
+p,small{color:#486064}nav{margin:26px 0 14px;gap:7px}nav a{flex:1;padding:15px 12px;border:1px solid #bccbc5;border-radius:10px;text-decoration:none;font-weight:650;color:inherit}
+nav span{font:13px monospace;display:block;margin-bottom:4px}nav a[aria-current]{background:#143a40;color:white;border-color:#143a40}nav a[aria-current] span{color:#c7f28d}
+section{background:white;border:1px solid #d4ded7;border-radius:15px;padding:clamp(16px,3vw,30px);box-shadow:0 8px 30px #17362e08}
+section p{margin:10px 0 16px;max-width:82ch}[hidden]{display:none!important}button:disabled{opacity:.5;cursor:default}label{display:block;font-weight:650;font-size:14px}
+textarea{width:100%;display:block;resize:vertical;min-height:154px;padding:13px;background:#f8faf8;border:1px solid #aabeb7;border-radius:8px;color:#152f35;font:14px/1.6 ui-monospace,Consolas,monospace;margin:6px 0 14px}
+button{font:600 15px system-ui;cursor:pointer;padding:11px 16px;border-radius:8px;background:white;color:#145049;border:1px solid #b2c6c0}
+button:hover,nav a:hover{border-color:#14776d;box-shadow:0 0 0 1px #14776d}
+button.primary{background:#c7f28d;color:#163733;border-color:#a0cf67}
+.actions{justify-content:flex-start;gap:8px}#clear{border:0;margin-left:auto}
+#panes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:0 16px}
+#report{margin-top:20px;padding:16px;border-radius:10px;background:#edf7e4;overflow-wrap:anywhere}
+#report.warn{background:#fff3d9}ul{padding-left:22px;max-height:310px;overflow:auto;margin:10px 0}li{padding:4px}
+footer{margin-top:22px;font-size:14px}input{max-width:100%;margin-bottom:12px}small{display:block;margin-top:14px}
+@media(max-width:610px){nav{display:grid;grid-template-columns:1fr}nav span{display:inline;margin-right:9px}nav a{padding:9px}header{font-size:14px}button{padding:10px}#clear{margin-left:0}}
+</style>
+<main>
+<header><a href="https://joestebbins.dev/"><b class="logo">JS</b>Joe Stebbins</a><a id="contact" href="https://joestebbins.dev/?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=site_tools#contact">Get project help ↗</a></header>
+<h1>Site tools</h1>
+<p>Check a redesign, hosting move or product import. Your data stays in this tab.</p>
+<nav aria-label="Choose a tool">
+<a href="#redirects"><span>01 / WORDPRESS</span>Redirect planner</a>
+<a href="#dns"><span>02 / MIGRATIONS</span>DNS comparison</a>
+<a href="#products"><span>03 / WOOCOMMERCE</span>Product CSV check</a>
+</nav>
+<section>
+<h2 id="title"></h2><p id="help"></p>
+<div id="panes"></div>
+<label id="filebox" hidden>Or open a UTF-8 CSV file <input id="file" type="file" accept=".csv,text/csv"></label>
+<div class="row actions"><button class="primary" id="run"></button><button id="example">Try example</button><button id="clear">Clear</button></div>
+<small id="note"></small>
+<div id="report" role="status" hidden><strong id="summary"></strong><ul id="lines"></ul><button id="download" hidden>Download redirect CSV</button></div>
+</section>
+<footer><span>Built by Joe Stebbins · Oregon</span><a href="https://github.com/JoeStebbins/site-tools">View source on GitHub ↗</a></footer>
+</main>
+<script>
+'use strict';
+// Each check returns a summary, detail lines, a warning flag and optional CSV.
+function redirects(input) {
+  const map = new Map(), issues = [], paths = [];
+  const clean = path => path.replace(/\/+$/, '') || '/';
+  input.split(/\r?\n/).forEach((line,i) => {
+    if (!line.trim()) return;
+    const pair = line.trim().split(/[ \t]+/);
+    if (pair.length !== 2 || pair.some(p => !/^\/[A-Za-z0-9._~/-]*$/.test(p) || p.includes('//') || p.split('/').some(s => s==='.' || s==='..'))) {
+      issues.push('Line '+(i+1)+': enter two plain site paths, such as /old /new.'); return;
+    }
+    const [a,b] = pair.map(clean);
+    if (map.has(a)) issues.push('Line '+(i+1)+': duplicate source '+a);
+    else { map.set(a,b); paths.push(pair); }
+  });
+  // Reject every intermediate target, including self redirects and cycles.
+  for (const [a,b] of map) {
+    if (a===b) issues.push(a+' points to itself.');
+    else if (map.has(b)) issues.push(a+' points to another source ('+b+'). Check for a chain or loop and use the final destination.');
+  }
+  if (issues.length) return ['Fix these entries before exporting',issues,true];
+  if (!paths.length) return ['Add at least one pair of paths.',[],true];
+  return [paths.length+' redirects ready for review',paths.map(([a,b])=>a+' → '+b),false,
+    'source,target,status\r\n'+paths.map(([a,b])=>a+','+b+',301').join('\r\n')+'\r\n'];
+}
+
+function dns(before,after) {
+  const issues = [];
+  function parse(data,label) {
+    const set = new Set();
+    data.split(/\r?\n/).forEach((line,i)=>{
+      if (!line.trim()) return;
+      const m = line.trim().match(/^(\S+)\s+(A|AAAA|CNAME|MX|TXT|NS|CAA|SRV)\s+(.+)$/i);
+      if (!m) {issues.push(label+' line '+(i+1)+': check record type and field order.');return;}
+      const name = s => s.toLowerCase().replace(/\.$/,'') || '.';
+      const type = m[2].toUpperCase();
+      let value = m[3];
+      if (['CNAME','NS'].includes(type)) value = name(value);
+      if (['MX','SRV'].includes(type)) {
+        const parts = value.split(/\s+/);
+        if (parts.length!==(type==='MX'?2:4) || parts.slice(0,-1).some(n=>!/^\d+$/.test(n))) {
+          issues.push(label+' line '+(i+1)+': include '+(type==='MX'?'priority and target.':'priority, weight, port and target.'));return;
+        }
+        parts[parts.length-1]=name(parts.at(-1)); value=parts.join(' ');
+      }
+      if (type==='AAAA') value=value.toLowerCase();
+      set.add(name(m[1])+' '+type+' '+value);
+    });
+    return set;
+  }
+  const a=parse(before,'Current'), b=parse(after,'Proposed');
+  if (issues.length) return ['Some records could not be compared',issues,true];
+  if (!a.size || !b.size) return ['Add records to both columns.',[],true];
+  const gone=[...a].filter(x=>!b.has(x)), added=[...b].filter(x=>!a.has(x));
+  return [gone.length+' removed · '+added.length+' added · '+(a.size-gone.length)+' unchanged',
+    [...gone.map(x=>'Removed: '+x),...added.map(x=>'Added: '+x)],!!gone.length];
+}
+
+function csvRows(input) {
+  const rows=[]; let row=[], field='', quoted=false, ended=false;
+  input=input.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
+  for(let i=0;i<=input.length;i++) {
+    const c=input[i] ?? '\n';
+    if(quoted) {
+      if(c!=='"') field+=c;
+      else if(input[i+1]==='"') {field+='"';i++;}
+      else {quoted=false;ended=true;}
+    } else if(c===',' || c==='\n') {
+      row.push(field);field='';ended=false;
+      if(c==='\n') {if(row.length>1 || row[0].trim()) rows.push(row);row=[];}
+    } else if(c==='"' && !field && !ended) quoted=true;
+    else if(ended || c==='"') throw Error('Unexpected quote or text after a closing quote in record '+(rows.length+1)+'.');
+    else field+=c;
+  }
+  if(quoted) throw Error('Unclosed quoted field in record '+(rows.length+1)+'.');
+  return rows;
+}
+
+function products(input) {
+  let rows;
+  try {rows=csvRows(input);} catch(e){return [e.message,[],true];}
+  const headers=(rows.shift()||[]).map(x=>x.trim().toLowerCase());
+  if(!headers.includes('name')) return ['Add a Name column to the header.',[],true];
+  if(new Set(headers).size!==headers.length || headers.includes('')) return ['Check for blank or duplicate column names.',[],true];
+  if(!rows.length) return ['Add at least one product below the header.',[],true];
+  const issues=[], skus=new Map();
+  rows.forEach((row,i)=>{
+    const warn = msg=>issues.push('Product '+(i+1)+': '+msg);
+    if(row.length!==headers.length) return warn('expected '+headers.length+' columns, found '+row.length+'.');
+    const get = k=>(row[headers.indexOf(k)]||'').trim();
+    if(!get('name')) warn('missing name.');
+    const sku=get('sku').toLowerCase();
+    if(sku && skus.has(sku)) warn('SKU matches product '+skus.get(sku)+'.');
+    else if(sku) skus.set(sku,i+1);
+    const price=get('regular price'), sale=get('sale price');
+    const money=s=>/^\d+(\.\d+)?$/.test(s) && Number.isFinite(Number(s));
+    if(price && !money(price)) warn('use a nonnegative regular price such as 19.95.');
+    if(sale && !money(sale)) warn('check sale price format.');
+    if(sale && !price) warn('sale price without a regular price.');
+    if(money(price) && money(sale) && Number(sale)>=Number(price)) warn('sale price is not below regular price.');
+  });
+  return [rows.length+' products checked · '+issues.length+' items to review',issues,!!issues.length];
+}
+
+const tools={
+  redirects:{title:'Plan your 301 redirects',help:'Enter an old path and a new path on each line, separated by a space or tab. You can paste two columns from a spreadsheet.',labels:['Old path → new path'],sample:['/about-us /about\n/shop/blue-shirt /products/blue-shirt\n/blog/news /news'],action:'Check paths',note:'Plain ASCII paths only. No domains, queries or wildcards. Checks ignore trailing slashes. The CSV is a planning sheet. Verify destinations and adapt it to your redirect plugin before importing.',check:redirects},
+  dns:{title:'Compare DNS records',help:'Paste records in host type value order, one per line. Include MX priority. Use matching host formats on both sides and omit TTL and class.',labels:['Current records','Proposed records'],sample:['@ A 192.0.2.10\n@ MX 10 mail.example.org.\nwww CNAME example.org.\n@ TXT "v=spf1 -all"','@ A 192.0.2.20\nwww CNAME example.org\n@ TXT "v=spf1 -all"'],action:'Compare records',note:'Compares pasted A, AAAA, CNAME, MX, NS, TXT, CAA and SRV sets. Duplicate lines count once. TXT and CAA values are literal. No live lookups, syntax validation or DNS changes.',check:dns},
+  products:{title:'Check a WooCommerce product CSV',help:'Paste comma-separated products with English column headings. Name is required. Add SKU, Regular price and Sale price for additional checks.',labels:['Product data'],sample:['Name,SKU,Regular price,Sale price\n"Oak bowl, large",B01,45,39\nMaple bowl,B01,32,35'],action:'Check products',note:'For new simple products. Checks column counts, names, duplicate SKUs within the file and supplied prices. Use decimal points. It cannot check existing store data or guarantee an import.',check:products}
+};
+const el=id=>document.getElementById(id);
+let current,inputs=[],output,version=0;
+const drafts={};
+function reset(){version++;output=null;el('report').hidden=true;el('file').value='';}
+function show([summary,lines,warn,csv]){
+  output=csv;
+  el('summary').textContent=summary;
+  el('lines').replaceChildren(...lines.slice(0,200).map(value=>{
+    const li=document.createElement('li');li.textContent=value;return li;
+  }));
+  if(lines.length>200) el('summary').textContent+=' · Showing first 200 of '+lines.length;
+  el('report').className=warn?'warn':'';
+  el('report').hidden=false;el('download').hidden=!csv;
+}
+function render(){
+  if(current) drafts[current]=inputs.map(x=>x.value);
+  const id=location.hash.slice(1);
+  current=Object.hasOwn(tools,id)?id:'redirects';
+  const t=tools[current];reset();
+  for(const a of document.querySelectorAll('nav a')){
+    if(a.hash==='#'+current) a.setAttribute('aria-current','page');
+    else a.removeAttribute('aria-current');
+  }
+  for(const key of ['title','help','note']) el(key).textContent=t[key];
+  el('run').textContent=t.action;el('filebox').hidden=current!=='products';
+  inputs=[];el('panes').replaceChildren();
+  t.labels.forEach((text,i)=>{
+    const label=document.createElement('label'), box=document.createElement('textarea');
+    label.textContent=text;box.placeholder=t.sample[i];box.spellcheck=false;
+    box.value=drafts[current]?.[i]||'';box.oninput=reset;
+    inputs.push(box);label.append(box);el('panes').append(label);
+  });
+  el('example').disabled=inputs.some(x=>x.value);
+  el('panes').oninput=()=>{el('example').disabled=inputs.some(x=>x.value);};
+}
+function run(){
+  const values=inputs.map(x=>x.value);
+  if(values.some(x=>x.length>1000000)) return show(['Please check smaller batches of up to 1 million characters.',[],true]);
+  show(tools[current].check(...values));
+}
+el('run').onclick=run;
+el('example').onclick=()=>{
+  reset();inputs.forEach((x,i)=>x.value=tools[current].sample[i]);el('example').disabled=true;run();
+};
+el('clear').onclick=()=>{reset();inputs.forEach(x=>x.value='');el('example').disabled=false;inputs[0].focus();};
+el('file').onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  reset();const token=version;
+  if(file.size>1000000)return show(['Please use a CSV file up to 1 MB.',[],true]);
+  try{
+    const data=await file.text();if(token!==version)return;
+    inputs[0].value=data;el('example').disabled=!!data;run();
+  }catch{if(token===version)show(['Unable to read the file.',[],true]);}
+};
+el('download').onclick=()=>{
+  if(!output)return;
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([output],{type:'text/csv;charset=utf-8'}));
+  a.download='redirect-plan.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+window.addEventListener('hashchange',render);render();
+</script>
+</html>
